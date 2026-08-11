@@ -1,0 +1,9 @@
+# Name,   Type, SubType, Offset, Size, Flags
+# 自定义分区表（16MB flash）：app 各 4MB，为后续天气/字体/图片预留空间。
+# 与 OTA 配合：factory 出厂固件，ota_0/ota_1 升级固件轮换。
+nvs,      data, nvs,     ,       0x4000,
+otadata,  data, ota,     ,       0x2000,
+phy_init, data, phy,     ,       0x1000,
+factory,  app,  factory, ,       4M,
+ota_0,    app,  ota_0,   ,       4M,
+ota_1,    app,  ota_1,   ,       4M,

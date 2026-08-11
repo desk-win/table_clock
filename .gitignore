@@ -1,0 +1,13 @@
+# 忽略所有 ESP-IDF 编译生成的目录
+build/
+
+# 忽略所有二进制固件产物
+*.bin
+*.elf
+*.map
+
+# 忽略配置文件与临时文件
+sdkconfig.old
+managed_components/
+.vscode/
+sdkconfig

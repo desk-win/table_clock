@@ -1,0 +1,6 @@
+# 自定义分区表：16MB flash，app 分区 4MB×3（factory/ota_0/ota_1）
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# 屏幕时钟需要 28px 数字字体（默认只有 14px）
+CONFIG_LV_FONT_MONTSERRAT_28=y
