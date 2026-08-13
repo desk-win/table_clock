@@ -11,6 +11,8 @@
 #include "real_time.h"
 #include "my_weather.h"
 #include "my_mqtt.h"
+#include "github_ota.h"
+
 
 /* LVGL 渲染/动画/触摸 主循环任务栈大小：软件渲染的遮罩计算在栈上临时分配，
  * 太小会 stack overflow */
@@ -97,14 +99,24 @@ static void mqtt_report_task(void *arg)
     }
 }
 
+/* APP代码部分（生成bin文件） */
+
+// void app_main(void)
+// {
+//     /* 初始化屏幕 + 背光 + 触摸 + LVGL 显示/输入设备 */
+//     lvgl_port_init();
+//     WIFI_Task();
+//     REAL_TIME_Init();
+//     MY_WEATHER_Init();
+//     MY_MQTT_Init();
+//     xTaskCreate(mqtt_report_task, "mqtt_report", 4096, NULL, 5, NULL);
+//     xTaskCreatePinnedToCore(lvgl_task, "lvgl", LVGL_TASK_STACK_SIZE, NULL, 5, NULL, 0);
+// }
+
+/* OTA基础代码 */
 void app_main(void)
 {
-    /* 初始化屏幕 + 背光 + 触摸 + LVGL 显示/输入设备 */
-    lvgl_port_init();
     WIFI_Task();
-    REAL_TIME_Init();
-    MY_WEATHER_Init();
-    MY_MQTT_Init();
-    xTaskCreate(mqtt_report_task, "mqtt_report", 4096, NULL, 5, NULL);
-    xTaskCreatePinnedToCore(lvgl_task, "lvgl", LVGL_TASK_STACK_SIZE, NULL, 5, NULL, 0);
+    // MY_MQTT_Init();
+    github_ota_get(OTA_FW_URL);
 }
