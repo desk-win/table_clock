@@ -22,11 +22,11 @@ static char s_topic_set[96];         /* 下行属性设置：thing/property/set 
 static char s_topic_set_reply[96];   /* 下行应答：   thing/property/set_reply */
 
 static esp_mqtt_client_handle_t s_client = NULL;
-static volatile bool s_connected = false;
+volatile bool s_connected = false;               // 当连接上云平台的时候为true
 
 /* 云端最近一次下发的属性设置缓存 */
-static device_data_t s_cloud_data;
-static volatile bool s_has_cloud_data = false;
+device_data_t s_cloud_data;                      // 存放下发数据
+volatile bool s_has_cloud_data = false;          // 是否有消息的标志位
 
 /* 上报报文的 id 自增计数（OneNET 要求每次上报 id 不重复） */
 static uint32_t s_msg_id = 0;
@@ -50,7 +50,7 @@ static void mqtt_topics_init(void)
              ONE_NET_PRODUCT_ID, ONE_NET_DEVICE_NAME);
 }
 
-/* 处理下行属性设置 thing/property/set（云端 OTA 指令下发）。
+/* 处理从云平台下发的数据的函数。
  * 报文：{"id":"...","version":"1.0","params":{"cmd":{"value":"upgrade"}, ...}}
  * 把 params 里出现的属性匹配到缓存，再回发 set_reply 应答。 */
 static void handle_property_set(const char *data, int len)
@@ -304,11 +304,6 @@ bool MY_MQTT_report(const device_data_t *d)
     return msg_id >= 0;
 }
 
-bool MY_MQTT_is_connected(void)
-{
-    return s_connected;
-}
-
 bool MY_MQTT_get_cloud_data(device_data_t *d)
 {
     if (d == NULL || !s_has_cloud_data) {
@@ -317,3 +312,4 @@ bool MY_MQTT_get_cloud_data(device_data_t *d)
     *d = s_cloud_data;
     return true;
 }
+

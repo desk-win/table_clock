@@ -38,6 +38,10 @@ typedef struct {
     char    url[160];            /* 固件下载地址 */
 } device_data_t;
 
+extern device_data_t s_cloud_data;
+extern volatile bool s_connected;
+extern volatile bool s_has_cloud_data;
+
 /* 初始化 MQTT 客户端并连接 OneNET（非阻塞，使用写死的 token 直连）。
  * 须在 WiFi 连接成功之后调用。esp-mqtt 会自动重连，重连成功后会自动
  * 重新订阅下行主题。 */
@@ -47,13 +51,11 @@ void MY_MQTT_Init(void);
  * 返回 true 表示报文已入队发布。未连接时返回 false。 */
 bool MY_MQTT_report(const device_data_t *d);
 
-/* 当前是否已连上 OneNET */
-bool MY_MQTT_is_connected(void);
-
 /* 取云端最近一次下发的属性设置（thing/property/set）。
  * 返回 true 表示收到过有效数据。字符串字段已在模块内部缓冲复制，可直接使用。
  * 注意：结构体内只有云端实际下发过的字段被更新，其余保持默认值。 */
 bool MY_MQTT_get_cloud_data(device_data_t *d);
+
 
 #ifdef __cplusplus
 }
