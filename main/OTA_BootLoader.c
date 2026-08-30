@@ -14,6 +14,7 @@
 #include "github_ota.h"
 #include "my_ui.h"
 #include "tf_card.h"
+#include "device_monitor.h"
 
 /* LVGL 渲染/动画/触摸 主循环任务栈大小：软件渲染的遮罩计算在栈上临时分配，
  * 太小会 stack overflow */
@@ -86,6 +87,7 @@ void app_main(void)
     // MY_WEATHER_Init();
     // MY_MQTT_Init();
     tf_card_init();
+    device_monitor_init();   /* 局域网设备监控：TCP 探测电脑/手机/路由器在线状态 */
 // 初次烧录置1将初始版本号置v1.0.0
 #if 0
     ota_version_save("v1.0.0");
