@@ -4,3 +4,8 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 
 # 屏幕时钟需要 28px 数字字体（默认只有 14px）
 CONFIG_LV_FONT_MONTSERRAT_28=y
+
+# LVGL 通过 POSIX/VFS 读 TF 卡（A: 盘符映射到 /sdcard）
+CONFIG_LV_USE_FS_POSIX=y
+CONFIG_LV_FS_POSIX_LETTER=65        # 65 = 'A'
+CONFIG_LV_FS_POSIX_PATH="/sdcard"
