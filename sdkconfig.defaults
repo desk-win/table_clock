@@ -9,3 +9,8 @@ CONFIG_LV_FONT_MONTSERRAT_28=y
 CONFIG_LV_USE_FS_POSIX=y
 CONFIG_LV_FS_POSIX_LETTER=65        # 65 = 'A'
 CONFIG_LV_FS_POSIX_PATH="/sdcard"
+
+# 配网门户 HTTP 服务器：更多 socket（httpd 内部占 3 个，max_open_sockets=13 需≥16）
+CONFIG_LWIP_MAX_SOCKETS=16
+# 手机浏览器请求头较长（长 User-Agent/Cookie），默认 512 会报 "Header fields are too long"
+CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024

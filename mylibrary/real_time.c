@@ -12,6 +12,8 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
+#include "config_store.h"
+
 static const char *TAG = "real_time";
 
 /* 阿里云 NTP 服务器（国内速度快、稳定）。如想多服务器冗余可加 ntp1/ntp2.aliyun.com，
@@ -37,9 +39,12 @@ static void time_sync_notification_cb(struct timeval *tv)
  * SNTP 会按 sync_interval（默认 1 小时）持续自动校时，无需长期运行的任务。 */
 static void real_time_task(void *arg)
 {
-    /* 设为北京时间（POSIX 时区串，负号表示东八区，无夏令时） */
-    setenv("TZ", "CST-8", 1);
+    /* 使用配网时保存的时区（POSIX TZ 串），未配置则默认北京时间 CST-8 */
+    char tz[CONFIG_STORE_TZ_MAX + 1] = "CST-8";
+    config_store_get_tz(tz, sizeof(tz));
+    setenv("TZ", tz, 1);
     tzset();
+    ESP_LOGI(TAG, "timezone: %s", tz);
 
     esp_sntp_setoperatingmode(ESP_SNTP_OPMODE_POLL);
     esp_sntp_setservername(0, NTP_SERVER);

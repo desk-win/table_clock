@@ -81,7 +81,7 @@ void app_main(void)
     /* 初始化屏幕 + 背光 + 触摸 + LVGL 显示/输入设备 */
 
     lvgl_port_init();
-    // WIFI_Task();
+    WIFI_Task();
     // REAL_TIME_Init();
     // MY_WEATHER_Init();
     // MY_MQTT_Init();
