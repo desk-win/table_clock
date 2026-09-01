@@ -44,7 +44,7 @@ typedef struct{
 extern device_state device_st;
 
 /* 启动设备监控任务（非阻塞）。任务内部会先等 STA 拿到 IP 再开始探测，
- * 因此放在 WIFI_Task() 之后调用即可。 */
+ * 不依赖 WiFi 已连上（WIFI_Task 是非阻塞的），随时可安全调用。 */
 void device_monitor_init(void);
 
 /* 配置表中设备个数 */

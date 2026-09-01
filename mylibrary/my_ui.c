@@ -251,6 +251,100 @@ static void ui_tick_cb(lv_timer_t *timer)
     my_ui_clock_tick();
 }
 
+/* ------------------------------------------------------------------ */
+/* OTA 升级进度界面：灰色全屏 + 进度条 + 百分比                        */
+/* 进度由 github_ota.c 的 OTA 任务写入共享变量，本定时器在 LVGL 任务里 */
+/* 轮询渲染——LVGL 非线程安全，不能在 OTA 任务里直接改控件。            */
+/* ------------------------------------------------------------------ */
+
+#define OTA_UI_POLL_MS      200
+#define OTA_FAIL_HIDE_MS    3000
+
+static lv_obj_t *s_ota_overlay = NULL;         /* 灰色全屏遮罩 */
+static lv_obj_t *s_ota_status_label = NULL;    /* 状态文字：UPDATING... / UPDATE FAILED */
+static lv_obj_t *s_ota_bar = NULL;             /* 进度条 */
+static lv_obj_t *s_ota_percent_label = NULL;   /* 百分比文字 */
+static uint32_t  s_ota_fail_ticks = 0;         /* 失败界面已显示多少拍，用于自动关闭 */
+
+LV_FONT_DECLARE(lv_font_montserrat_28);        /* 百分比大字（sdkconfig 已启用） */
+
+static void my_ui_ota_overlay_create(void)
+{
+    /* 全屏灰色遮罩，盖在所有界面之上 */
+    s_ota_overlay = lv_obj_create(lv_scr_act());
+    lv_obj_remove_style_all(s_ota_overlay);
+    lv_obj_set_size(s_ota_overlay, LV_PCT(100), LV_PCT(100));
+    lv_obj_set_style_bg_color(s_ota_overlay, lv_color_hex(0x808080), 0);  /* 灰色纯色背景 */
+    lv_obj_set_style_bg_opa(s_ota_overlay, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(s_ota_overlay, 0, 0);
+    lv_obj_clear_flag(s_ota_overlay, LV_OBJ_FLAG_SCROLLABLE);
+
+    s_ota_status_label = lv_label_create(s_ota_overlay);
+    lv_obj_set_style_text_font(s_ota_status_label, &lv_font_cn_28, 0);
+    lv_obj_align(s_ota_status_label, LV_ALIGN_CENTER, 0, -60);
+    lv_label_set_text(s_ota_status_label, "UPDATING...");
+
+    s_ota_bar = lv_bar_create(s_ota_overlay);
+    lv_obj_set_size(s_ota_bar, 220, 14);
+    lv_obj_align(s_ota_bar, LV_ALIGN_CENTER, 0, 0);
+    lv_bar_set_range(s_ota_bar, 0, 100);
+    lv_bar_set_value(s_ota_bar, 0, LV_ANIM_OFF);
+
+    s_ota_percent_label = lv_label_create(s_ota_overlay);
+    lv_obj_set_style_text_font(s_ota_percent_label, &lv_font_montserrat_28, 0);
+    lv_obj_align(s_ota_percent_label, LV_ALIGN_CENTER, 0, 40);
+    lv_label_set_text(s_ota_percent_label, "0%");
+}
+
+static void my_ui_ota_tick_cb(lv_timer_t *timer)
+{
+    ota_progress_t p;
+    if (!ota_progress_get(&p)) {
+        return;
+    }
+
+    /* 首次检测到升级开始：自动跳入灰色进度界面 */
+    if (p.active && s_ota_overlay == NULL) {
+        my_ui_ota_overlay_create();
+        s_ota_fail_ticks = 0;
+    }
+    if (s_ota_overlay == NULL) {
+        return;
+    }
+
+    /* 刷新进度条和百分比 */
+    lv_bar_set_value(s_ota_bar, p.percent, LV_ANIM_OFF);
+    lv_label_set_text_fmt(s_ota_percent_label, "%d%%", p.percent);
+
+    if (!p.done) {
+        return;   /* 下载中 */
+    }
+
+    if (p.ok) {
+        /* 成功：固件马上重启，保持 100% 即可 */
+        lv_label_set_text(s_ota_status_label, "DONE, REBOOTING...");
+        return;
+    }
+
+    /* 失败：显示几秒后自动关闭，回到主界面方便重试 */
+    lv_label_set_text(s_ota_status_label, "UPDATE FAILED");
+    if (++s_ota_fail_ticks >= OTA_FAIL_HIDE_MS / OTA_UI_POLL_MS) {
+        lv_obj_delete(s_ota_overlay);
+        s_ota_overlay = NULL;
+        s_ota_status_label = NULL;
+        s_ota_bar = NULL;
+        s_ota_percent_label = NULL;
+        s_ota_fail_ticks = 0;
+        ota_progress_reset();
+    }
+}
+
+/* 创建 OTA 进度轮询定时器（须在 LVGL 主循环任务里调用，开机挂一次即可） */
+static void my_ui_ota_init(void)
+{
+    lv_timer_create(my_ui_ota_tick_cb, OTA_UI_POLL_MS, NULL);
+}
+
 void create_start_menu(void){
     // 在当前界面上设置开始界面容器
     start_box = lv_obj_create(lv_scr_act());
@@ -313,6 +407,9 @@ void create_start_menu(void){
     lv_obj_add_event_cb(device_button, start_to_device_event, LV_EVENT_CLICKED, NULL);
     // 每秒刷新一次天气/时钟显示（需在 LVGL 主循环任务中调用）
     lv_timer_create(ui_tick_cb, 1000, NULL);
+
+    // OTA 升级进度轮询（200ms 一次，检测到升级时自动弹灰色进度界面）
+    my_ui_ota_init();
 }
 
 /* ------------------------------------------------------------------ */

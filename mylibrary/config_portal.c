@@ -292,6 +292,14 @@ void portal_wait_done(void)
     }
 }
 
+bool portal_wait_done_timeout(uint32_t timeout_ms)
+{
+    if (s_config_done == NULL) {
+        return false;
+    }
+    return xSemaphoreTake(s_config_done, pdMS_TO_TICKS(timeout_ms)) == pdTRUE;
+}
+
 void portal_stop(void)
 {
     if (s_dns != NULL) {

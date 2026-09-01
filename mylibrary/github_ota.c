@@ -2,17 +2,56 @@
 #include "esp_crt_bundle.h"
 #include <string.h>
 #include <stdio.h>
+#include <stdbool.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 
 static const char *TAG = "HTTPS_OTA";
+
+/* OTA 进度状态：github_ota_get()（OTA 检查任务）写入，UI 定时器轮询读取。
+ * 均为简单 int/bool，单次读写原子，无需加锁；percent 单调递增，
+ * 界面最多看到一两帧旧值，可接受。 */
+static volatile bool s_ota_active  = false;
+static volatile bool s_ota_done    = false;
+static volatile bool s_ota_ok      = false;
+static volatile int  s_ota_percent = 0;
+
+/* 标记本次升级结束（成功或失败） */
+static void ota_finish(bool ok)
+{
+    s_ota_ok      = ok;
+    s_ota_done    = true;
+    s_ota_active  = false;
+}
+
+bool ota_progress_get(ota_progress_t *p)
+{
+    if (p == NULL) {
+        return false;
+    }
+    p->active  = s_ota_active;
+    p->done    = s_ota_done;
+    p->ok      = s_ota_ok;
+    p->percent = s_ota_percent;
+    return true;
+}
+
+void ota_progress_reset(void)
+{
+    s_ota_active  = false;
+    s_ota_done    = false;
+    s_ota_ok      = false;
+    s_ota_percent = 0;
+}
 
 /**
  *  @brief 从服务器下载固件并写入Flash，成功后重启
  *  @param download_url 固件下载地址（github.com/.../raw/... 的 302 跳转
  *                       由 esp_https_ota 内部自动跟随）
  *  @param version 本次升级到的新版本号，刷写成功后才写入 NVS
- *  @note  esp_https_ota 会把固件写到下一个 OTA 分区，写入完成后 esp_restart()
- *         切到新分区启动。
+ *  @note  用 esp_https_ota_begin/perform 逐块下载，每块更新一次进度，
+ *         界面（LVGL 定时器）据此显示灰色进度界面。
  **/
 void github_ota_get(const char *download_url, const char *version){
     esp_http_client_config_t http_config = {
@@ -25,17 +64,59 @@ void github_ota_get(const char *download_url, const char *version){
     esp_https_ota_config_t ota_config = {
         .http_config = &http_config,
     };
-    if(esp_https_ota(&ota_config) == ESP_OK){
-        ESP_LOGI(TAG, "固件下载刷写成功");
-        /* 刷写成功后再存新版本号：若下载失败/校验不过，版本不变，
-         * 下次检查仍会判定"新版本"并重试升级 */
-        if (version != NULL && version[0] != '\0') {
-            ota_version_save(version);
-        }
-        esp_restart();
-    }else{
-        ESP_LOGI(TAG, "OTA升级失败");
+
+    /* 置位"正在升级"，UI 会据此弹出进度界面 */
+    s_ota_active  = true;
+    s_ota_done    = false;
+    s_ota_ok      = false;
+    s_ota_percent = 0;
+
+    esp_https_ota_handle_t handle = NULL;
+    esp_err_t err = esp_https_ota_begin(&ota_config, &handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "OTA begin failed: %s", esp_err_to_name(err));
+        ota_finish(false);
+        return;
     }
+
+    /* 逐块下载写入，每块后更新进度并让出一点 CPU 给 UI 刷新 */
+    while (true) {
+        err = esp_https_ota_perform(handle);
+        if (err != ESP_ERR_HTTPS_OTA_IN_PROGRESS) {
+            break;   /* ESP_OK=下载完成，其余为出错 */
+        }
+        int got   = esp_https_ota_get_image_len_read(handle);
+        int total = esp_https_ota_get_image_size(handle);
+        if (total > 0) {
+            int pct = (got * 100) / total;
+            if (pct > 100) pct = 100;
+            s_ota_percent = pct;
+        }
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
+
+    if (err == ESP_OK) {
+        /* 下载完毕：校验镜像并切换启动分区（不重启） */
+        err = esp_https_ota_finish(handle);
+    }
+
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "OTA failed: %s", esp_err_to_name(err));
+        esp_https_ota_abort(handle);
+        ota_finish(false);
+        return;
+    }
+
+    ESP_LOGI(TAG, "固件下载刷写成功");
+    s_ota_percent = 100;
+    ota_finish(true);
+    /* 刷写成功后再存新版本号：若下载失败/校验不过，版本不变，
+     * 下次检查仍会判定"新版本"并重试升级 */
+    if (version != NULL && version[0] != '\0') {
+        ota_version_save(version);
+    }
+    vTaskDelay(pdMS_TO_TICKS(600));   /* 让界面显示一下 100% 再重启 */
+    esp_restart();
 }
 
 /* 保存云端下发的版本号到 NVS（掉电不丢失） */

@@ -188,10 +188,92 @@ esp_err_t wifi_init_softap(void)
     return ESP_OK;
 }
 
+/* ------------------------------------------------------------------ */
+/* WiFi 管理状态机（后台任务，不阻塞 app_main）                          */
+/* ------------------------------------------------------------------ */
+
+/* 配网模式下每隔多久尝试一次"用已保存配置重连"：路由器只是临时断了的话，
+ * 设备能自动恢复，不需要用户重新配网 */
+#define PORTAL_RECONNECT_MS  10000
+
+typedef enum {
+    WIFI_ST_CONNECT,   /* 用 NVS 保存的配置连接路由器 */
+    WIFI_ST_MONITOR,   /* 已连上，正常运行；断线由事件回调自动重连 */
+    WIFI_ST_PORTAL,    /* 重连失败/未配置：开 softAP + 配网页等用户 */
+} wifi_state_t;
+
 /**
- * @brief WiFi 启动主流程（放在 main 里调用）：
- *        有保存的账号密码就先尝试连路由器；失败或未配置则开 softAP 配网门户，
- *        等用户在网页上配好 WiFi/时区后，用新配置重新连接。
+ * @brief WiFi 后台管理任务：
+ *        启动连一次已保存配置；之后全程监控断线。断线先自动重连
+ *        MY_ESP_MAXIMUM_RETRY 次，耗尽才开热点配网；配网期间若路由器
+ *        恢复（旧配置重连成功）会自动退出配网。用户提交新配置后用新配置重连。
+ */
+static void wifi_mgr_task(void *arg)
+{
+    wifi_hw_init();
+    wifi_state_t st = WIFI_ST_CONNECT;
+
+    while (true) {
+        switch (st) {
+        case WIFI_ST_CONNECT:
+            /* wifi_init_sta() 阻塞直到成功或重连次数耗尽；
+             * 没保存过配置也返回 ESP_FAIL，直接进配网 */
+            if (wifi_init_sta() == ESP_OK) {
+                ESP_LOGI(TAG, "connected to router, monitoring...");
+                st = WIFI_ST_MONITOR;
+            } else {
+                st = WIFI_ST_PORTAL;
+            }
+            break;
+
+        case WIFI_ST_MONITOR:
+            /* 正常运行：这里阻塞等断线。断线后事件回调自动重连，
+             * 重连次数耗尽才置 WIFI_FAIL_BIT，说明该进配网了 */
+            xEventGroupClearBits(s_wifi_event_group, WIFI_FAIL_BIT);
+            xEventGroupWaitBits(s_wifi_event_group, WIFI_FAIL_BIT,
+                                pdTRUE, pdFALSE, portMAX_DELAY);
+            ESP_LOGW(TAG, "reconnect exhausted, starting config portal");
+            st = WIFI_ST_PORTAL;
+            break;
+
+        case WIFI_ST_PORTAL:
+        {
+            wifi_init_softap();
+            if (portal_start() != ESP_OK) {
+                ESP_LOGE(TAG, "portal start failed, retry in 5s");
+                vTaskDelay(pdMS_TO_TICKS(5000));
+                break;   /* 留在 PORTAL，稍后重试 */
+            }
+            ESP_LOGW(TAG, "config portal open: SSID=%s (http://192.168.4.1)",
+                     MY_ESP_AP_SSID);
+
+            bool recovered = false;
+            while (true) {
+                /* 等用户提交配置；超时则试着重连已保存配置
+                 *（路由器可能只是临时断电，此时无需重新配网） */
+                if (portal_wait_done_timeout(PORTAL_RECONNECT_MS)) {
+                    ESP_LOGI(TAG, "portal config submitted, reconnecting");
+                    break;
+                }
+                if (wifi_init_sta() == ESP_OK) {
+                    ESP_LOGI(TAG, "router recovered, leaving portal");
+                    recovered = true;
+                    break;
+                }
+            }
+            portal_stop();
+            /* 已自动恢复 → 直接监控；用户重新配过 → 用新配置再连一次 */
+            st = recovered ? WIFI_ST_MONITOR : WIFI_ST_CONNECT;
+            break;
+        }
+        }
+    }
+}
+
+/**
+ * @brief WiFi 启动入口（放在 main 里调用）：
+ *        NVS 初始化 + 启动后台 WiFi 管理任务后立即返回（非阻塞）。
+ *        设备开机会直接进 UI，连接在后台进行；连不上会自动开热点配网。
  */
 void WIFI_Task(void)
 {
@@ -209,24 +291,7 @@ void WIFI_Task(void)
         esp_log_level_set("wifi", CONFIG_LOG_MAXIMUM_LEVEL);
     }
 
-    wifi_hw_init();
-
-    /* 循环：连不上就开配网门户等用户配，配完回来重连 */
-    while (true) {
-        if (config_store_has_wifi() && wifi_init_sta() == ESP_OK) {
-            break;   /* 已连上路由器 */
-        }
-        ESP_LOGW(TAG, "STA not connected, starting config portal");
-
-        wifi_init_softap();
-        if (portal_start() != ESP_OK) {
-            ESP_LOGE(TAG, "portal start failed, retry in 5s");
-            vTaskDelay(pdMS_TO_TICKS(5000));
-            continue;
-        }
-        portal_wait_done();             /* 阻塞直到配网页提交 */
-        vTaskDelay(pdMS_TO_TICKS(300)); /* 留时间给手机收"配置成功"响应 */
-        portal_stop();
-    }
-    ESP_LOGI(TAG, "wifi connected to router, WIFI_Task done");
+    /* 连接逻辑全部移到后台任务：WIFI_Task 立即返回，app_main 继续初始化
+     * NTP/天气/MQTT 等（它们都非阻塞、失败会自动重试，不依赖此刻已连上） */
+    xTaskCreate(wifi_mgr_task, "wifi_mgr", 8192, NULL, 5, NULL);
 }
