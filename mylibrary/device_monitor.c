@@ -31,6 +31,8 @@ static device_t s_devices[] = {
 };
 #define DEVICE_COUNT  (sizeof(s_devices) / sizeof(s_devices[0]))
 
+device_state device_st;
+
 /* probe_ping() 返回码：>=0 表示在线，值为 RTT(ms)；负数为失败原因 */
 enum {
     PROBE_TIMEOUT = -1,  /* 无回包（主机离线 / Windows 防火墙屏蔽 ICMP） */
@@ -221,20 +223,23 @@ static void device_monitor_task(void *arg)
             }
         }
 
-        /* 每 30 秒打一条汇总，方便观察全部设备状态 */
         uint32_t now_s = esp_timer_get_time() / 1000000;
-        if (now_s - last_summary_s >= 30) {
+        
+        if (now_s - last_summary_s >= 5) {
             last_summary_s = now_s;
             for (int i = 0; i < DEVICE_COUNT; i++) {
                 device_t *d = &s_devices[i];
                 if (!d->enabled) {
                     continue;
                 }
-                if (d->online) {
-                    ESP_LOGI(TAG, "[汇总] %-8s %s 在线  RTT %3d ms",
-                             d->name, d->host, (int)d->last_latency_ms);
-                } else {
-                    ESP_LOGI(TAG, "[汇总] %-8s %s 离线", d->name, d->host);
+                /* 映射到 device_st 字段：下标必须与 s_devices[] 顺序一致
+                 * （0=路由器 1=电脑 2=手机）。曾写成 case 1/2/3 导致路由器
+                 * 状态匹配不到，后又错位成 0/1/2，三种状态整体串位。 */
+                bool online = d->online;
+                switch(i){
+                    case 0: device_st.router_state  = online; break;
+                    case 1: device_st.computer_state = online; break;
+                    case 2: device_st.phone_state    = online; break;
                 }
             }
         }

@@ -6,6 +6,7 @@
 
 
 void create_start_menu(void);
+void my_ui_backlight_restore(void);   /* 开机恢复上次保存的背光亮度（NVS 已初始化后调用） */
 
 
 #endif

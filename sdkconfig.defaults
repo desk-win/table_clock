@@ -14,3 +14,6 @@ CONFIG_LV_FS_POSIX_PATH="/sdcard"
 CONFIG_LWIP_MAX_SOCKETS=16
 # 手机浏览器请求头较长（长 User-Agent/Cookie），默认 512 会报 "Header fields are too long"
 CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024
+
+# 时钟页面大字数字需要 48px 字体
+CONFIG_LV_FONT_MONTSERRAT_48=y

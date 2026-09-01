@@ -33,8 +33,9 @@ LV_FONT_DECLARE(lv_font_cn_14);
 #define WEATHER_HTTP_TIMEOUT_MS  10000
 #define WEATHER_RESP_BUF_SIZE    1024
 
-/* 最近一次成功获取的天气数据 + 是否有效 */
-static weather_data_t s_weather;
+/* 最近一次成功获取的天气数据 + 是否有效。
+ * humidity 初始为 -1（未知）：daily 接口拿不到湿度时显示 "--" 而非 "湿度0%" */
+static weather_data_t s_weather = { .humidity = -1 };
 static volatile bool s_has_data = false;
 
 /* HTTP 响应体收集缓冲 */

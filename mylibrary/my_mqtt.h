@@ -38,9 +38,11 @@ typedef struct {
     char    url[160];            /* 固件下载地址 */
 } device_data_t;
 
-extern device_data_t s_cloud_data;
+/* s_cloud_data / s_has_cloud_data 已改为 my_mqtt.c 内部 static，
+ * 跨任务读取请走 MY_MQTT_get_cloud_data()（内部加锁），
+ * 不要直接引用这两个变量，避免与 MQTT 事件回调并发读写。
+ * s_connected 只是 volatile bool，单比特赋值可原子，保留给 OTA 任务判断。 */
 extern volatile bool s_connected;
-extern volatile bool s_has_cloud_data;
 
 /* 初始化 MQTT 客户端并连接 OneNET（非阻塞，使用写死的 token 直连）。
  * 须在 WiFi 连接成功之后调用。esp-mqtt 会自动重连，重连成功后会自动

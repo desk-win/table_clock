@@ -15,7 +15,7 @@
 #define OTA_FW_URL     "https://github.com/desk-win/ota_clock/raw/refs/heads/main/OTA_BootLoader.bin"
 
 
-void github_ota_get(const char *download_url);
+void github_ota_get(const char *download_url, const char *version);
 void ota_version_save(const char *ver);
 bool ota_version_load(char *buf, size_t buf_size);
 uint16_t n_ten(uint8_t n);

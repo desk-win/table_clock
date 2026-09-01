@@ -6,6 +6,8 @@
 #include "esp_log.h"
 #include "mqtt_client.h"
 #include "cJSON.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 
 static const char *TAG = "my_mqtt";
 
@@ -24,9 +26,12 @@ static char s_topic_set_reply[96];   /* 下行应答：   thing/property/set_rep
 static esp_mqtt_client_handle_t s_client = NULL;
 volatile bool s_connected = false;               // 当连接上云平台的时候为true
 
-/* 云端最近一次下发的属性设置缓存 */
-device_data_t s_cloud_data;                      // 存放下发数据
-volatile bool s_has_cloud_data = false;          // 是否有消息的标志位
+/* 云端最近一次下发的属性设置缓存。
+ * 由 MQTT 事件回调写入、github_ota_check_task 经 MY_MQTT_get_cloud_data() 读取，
+ * 两者用 s_data_mutex 互斥，避免读到半写状态。 */
+static device_data_t s_cloud_data;               // 存放下发数据
+static volatile bool s_has_cloud_data = false;   // 是否有消息的标志位
+static SemaphoreHandle_t s_data_mutex = NULL;    // 保护 s_cloud_data 的互斥锁
 
 /* 上报报文的 id 自增计数（OneNET 要求每次上报 id 不重复） */
 static uint32_t s_msg_id = 0;
@@ -70,7 +75,13 @@ static void handle_property_set(const char *data, int len)
     }
 
     /* 逐个匹配可写的属性，忽略物模型里没有的 key。
-     * 兼容两种下发格式：嵌套 {"属性": {"value": x}} 与扁平 {"属性": x}。 */
+     * 兼容两种下发格式：嵌套 {"属性": {"value": x}} 与扁平 {"属性": x}。
+     * 整个写过程加锁：s_cloud_data 会被 OTA 任务经 MY_MQTT_get_cloud_data() 读取。
+     * 锁可能为 NULL（创建失败时），空指针不可传给 xSemaphoreTake，需判空。 */
+    bool have_lock = (s_data_mutex != NULL);
+    if (have_lock) {
+        xSemaphoreTake(s_data_mutex, portMAX_DELAY);
+    }
     for (cJSON *it = params->child; it; it = it->next) {
         if (it->string == NULL) {
             continue;
@@ -101,6 +112,9 @@ static void handle_property_set(const char *data, int len)
         }
     }
     s_has_cloud_data = true;
+    if (have_lock) {
+        xSemaphoreGive(s_data_mutex);
+    }
 
     /* 应答：原样带回应答码 200 */
     char reply[96];
@@ -225,6 +239,13 @@ void MY_MQTT_Init(void)
 {
     mqtt_topics_init();
 
+    if (s_data_mutex == NULL) {
+        s_data_mutex = xSemaphoreCreateMutex();
+        if (s_data_mutex == NULL) {
+            ESP_LOGE(TAG, "data mutex create failed");
+        }
+    }
+
     /* username=产品ID，password=token，client_id=设备名 */
     esp_mqtt_client_config_t cfg = {
         .broker.address.uri = MQTT_BROKER_URI,
@@ -306,10 +327,19 @@ bool MY_MQTT_report(const device_data_t *d)
 
 bool MY_MQTT_get_cloud_data(device_data_t *d)
 {
-    if (d == NULL || !s_has_cloud_data) {
+    if (d == NULL || s_data_mutex == NULL) {
         return false;
     }
-    *d = s_cloud_data;
-    return true;
+    /* 锁内取快照并消费标志位，避免与 MQTT 事件回调并发读到半写状态；
+     * 返回 true 表示取到一次新的下发数据 */
+    bool got = false;
+    xSemaphoreTake(s_data_mutex, portMAX_DELAY);
+    if (s_has_cloud_data) {
+        *d = s_cloud_data;
+        s_has_cloud_data = false;
+        got = true;
+    }
+    xSemaphoreGive(s_data_mutex);
+    return got;
 }
 

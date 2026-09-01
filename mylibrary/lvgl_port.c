@@ -3,11 +3,14 @@
 #include "cst816.h"
 #include "lvgl.h"
 #include "esp_timer.h"
+#include "esp_heap_caps.h"
+#include <assert.h>
 
 #define LCD_H_RES   240     /* 与 st7789.h 一致 */
 #define LCD_V_RES   284
-#define BUF_ROWS    40      /* 与 st7789 里 max_transfer_sz = 240*40*2 对齐 */
-#define BUF_SIZE    (LCD_H_RES * BUF_ROWS * 2)
+/* 全屏缓冲（一帧 RGB565）。缓冲能装下整屏时，LVGL 整帧只渲染+刷屏一次，
+ * 页面切换就不再是分段（原来 40 行一段）刷出，而是平滑整屏更新，没有“窗帘”刷新感。 */
+#define BUF_SIZE    (LCD_H_RES * LCD_V_RES * 2)
 
 static lv_display_t *disp;
 
@@ -62,11 +65,15 @@ void lvgl_port_init(void)
     lv_init();
     lv_tick_set_cb(tick_get_ms);
 
-    /* 双缓冲：LVGL 渲染一帧的同时 SPI 传输另一帧。
-     * 按字节声明并 32 字节对齐（DMA 友好）。注意不要用 lv_color_t 数组——
-     * LVGL9 里 lv_color_t 是 3 字节的 RGB888 通用类型，用它声明会把缓冲算成 1.5 倍。 */
-    static uint8_t buf1[BUF_SIZE] __attribute__((aligned(32)));
-    static uint8_t buf2[BUF_SIZE] __attribute__((aligned(32)));
+    /* 全屏双缓冲：LVGL 渲染一帧的同时 SPI 传输另一帧。
+     * 缓冲很大（2×133KB），放 PSRAM（板上 8MB），内部 SRAM 留给系统。
+     * 注意：PSRAM 不是 DMA 内存，旧版 SPI 驱动会对每块数据在内部 RAM 里现拷贝一份 DMA 暂存。
+     * st7789.c 的 max_transfer_sz 已调小到 ~4KB 来约束暂存峰值，二者必须配套，
+     * 否则整帧传输会同时钉住约 200KB 内部内存导致入队失败、LVGL 卡死。 */
+    static uint8_t *buf1, *buf2;
+    buf1 = heap_caps_aligned_alloc(64, BUF_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    buf2 = heap_caps_aligned_alloc(64, BUF_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    assert(buf1 != NULL && buf2 != NULL);
     disp = lv_display_create(LCD_H_RES, LCD_V_RES);
     lv_display_set_buffers(disp, buf1, buf2, BUF_SIZE, LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(disp, flush_cb);

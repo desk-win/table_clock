@@ -3,6 +3,7 @@
 #include "esp_lcd_panel_commands.h"
 #include "esp_lcd_panel_ops.h"
 #include "driver/spi_master.h"
+#include "driver/ledc.h"
 #include "esp_err.h"
 
 #define LCD_SPI_HOST    SPI2_HOST
@@ -23,7 +24,7 @@
 #define PIN_RST     GPIO_NUM_9    /* 复位 */
 #define PIN_BL      GPIO_NUM_14   /* 背光 */
 
-#define LCD_SPI_FREQ (10 * 1000 * 1000)     /* SPI时钟，可调 */
+#define LCD_SPI_FREQ (80 * 1000 * 1000)     /* SPI时钟，可调(80MHz刷新更快；若花屏/噪点退回40MHz) */
 #define LCD_SPI_MODE 0                      /* SPI模式 */
 
 static const char *TAG = "st7789";
@@ -57,19 +58,35 @@ void st7789_init(void){
         .quadwp_io_num = -1,
         .quadhd_io_num = -1,
         .flags = SPICOMMON_BUSFLAG_MASTER,                      /* SPI主模式 */
-        .max_transfer_sz = LCD_WIDTH * 40 * sizeof(uint16_t),   /* DMA单次传输最大字节 */
+        /* DMA 单次传输最大字节。注意：LVGL 缓冲在 PSRAM（非 DMA 内存），旧版 SPI 驱动
+         * 会对每一块都在内部 RAM 里现分配一份 DMA 暂存再 memcpy。这个值决定每块暂存的大小，
+         * 而 esp_lcd 最多同时排队 10 块——若块太大（如 20KB×10≈200KB）会把内部 DMA 内存
+         * 耗尽，spi_device_queue_trans 入队失败，flush 完成回调不触发，LVGL 卡死。
+         * 取 240*8*2=3840（驱动向上取整到 4092），峰值暂存仅 ~41KB，安全。 */
+        .max_transfer_sz = LCD_WIDTH * 8 * sizeof(uint16_t),
     };
     ESP_ERROR_CHECK(spi_bus_initialize(LCD_SPI_HOST, &buscfg, SPI_DMA_CH_AUTO));
 
-    /* 配置背光GPIO */
-    gpio_config_t bl_gpio_cfg = {
-        .pull_up_en = GPIO_PULLUP_DISABLE,      /* 禁止上拉 */
-        .pull_down_en = GPIO_PULLDOWN_DISABLE,  /* 禁止下拉 */
-        .mode = GPIO_MODE_OUTPUT,               /* 输出模式 */
-        .intr_type = GPIO_INTR_DISABLE,         /* 禁止中断 */
-        .pin_bit_mask = (1ULL << PIN_BL),       /* GPIO脚 */
+    /* 配置背光：LEDC PWM 输出，实现亮度调节（本板背光低电平点亮） */
+    ledc_timer_config_t bl_timer_cfg = {
+        .speed_mode      = LEDC_LOW_SPEED_MODE,
+        .duty_resolution = LEDC_TIMER_8_BIT,   /* 8bit 占空比 0~255 */
+        .timer_num       = LEDC_TIMER_0,
+        .freq_hz         = 5000,               /* 5kHz，避开可闻频段 */
+        .clk_cfg         = LEDC_AUTO_CLK,
     };
-    gpio_config(&bl_gpio_cfg);
+    ESP_ERROR_CHECK(ledc_timer_config(&bl_timer_cfg));
+
+    ledc_channel_config_t bl_ch_cfg = {
+        .gpio_num   = PIN_BL,
+        .speed_mode = LEDC_LOW_SPEED_MODE,
+        .channel    = LEDC_CHANNEL_0,
+        .intr_type  = LEDC_INTR_DISABLE,
+        .timer_sel  = LEDC_TIMER_0,
+        .duty       = 0,                       /* duty=0 → 引脚常低，背光全亮 */
+        .hpoint     = 0,
+    };
+    ESP_ERROR_CHECK(ledc_channel_config(&bl_ch_cfg));
 
     /* 配置复位GPIO */
     gpio_config_t rst_gpio_cfg = {
@@ -158,12 +175,24 @@ void st7789_flush(int x1,int x2,int y1,int y2,void *data)
 
 
 /**
-*   @brief 低电平点亮，高电平熄灭
+*   @brief 背光亮度调节
+*   @param level 亮度 0~100%（100 = 最亮）
+*   @note 本板背光低电平点亮，PWM 占空比与亮度反相：
+*         level=100 → duty=0（引脚常低）；level=0 → duty=255（引脚常高熄灭）
+*/
+void st7789_backlight_set(uint8_t level)
+{
+    if (level > 100) {
+        level = 100;
+    }
+    uint32_t duty = (100u - level) * 255u / 100u;
+    ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, duty);
+    ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
+}
+
+/**
+*   @brief 背光开关（兼容旧接口）：0=点亮(最亮)，1=熄灭
 */
 void st7789_background(uint8_t button){
-    if(button){
-        gpio_set_level(GPIO_NUM_14, 1);
-    }else{
-        gpio_set_level(GPIO_NUM_14, 0);
-    }
+    st7789_backlight_set(button ? 0 : 100);
 }

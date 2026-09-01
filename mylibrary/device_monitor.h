@@ -35,6 +35,14 @@ typedef struct {
     uint32_t last_probe_s;             /* 上次探测时刻(s)，任务调度内部用 */
 } device_t;
 
+typedef struct{
+    bool computer_state;
+    bool phone_state;
+    bool router_state;
+} device_state;
+
+extern device_state device_st;
+
 /* 启动设备监控任务（非阻塞）。任务内部会先等 STA 拿到 IP 再开始探测，
  * 因此放在 WIFI_Task() 之后调用即可。 */
 void device_monitor_init(void);
